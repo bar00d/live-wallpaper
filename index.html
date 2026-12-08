@@ -2,14 +2,14 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>Monochrome Brick Breaker Loop</title>
+  <title>Monochrome Brick Breaker Heavy</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body, html {
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background: radial-gradient(circle at center, #141414 0%, #050505 100%);
+      background: #080808;
     }
     canvas { display: block; }
   </style>
@@ -19,7 +19,7 @@
 
   <script>
     const canvas = document.getElementById('canvas');
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { alpha: false });
 
     let width = canvas.width = window.innerWidth;
     let height = canvas.height = window.innerHeight;
@@ -37,11 +37,10 @@
       x: width / 2,
       y: height / 2,
       radius: 8,
-      speed: 7,
-      dx: 5,
-      dy: -5,
-      color: '#f5f5f5',
-      trail: []
+      speed: 440,
+      vx: 310,
+      vy: -310,
+      color: '#f5f5f5'
     };
 
     const brickConfig = {
@@ -51,12 +50,15 @@
       offsetTop: 75,
       offsetLeft: 60,
       height: 24,
-      // Layered dark-white to charcoal-grey shades
+      radius: 6,
       colors: ['#dcdcdc', '#b5b5b5', '#8a8a8a', '#5e5e5e', '#383838']
     };
 
     let bricks = [];
-    let particles = [];
+    let shards = [];
+    let shockwaves = [];
+    let shake = 0;
+    let lastTime = performance.now();
 
     function initBricks() {
       bricks = [];
@@ -79,15 +81,36 @@
       }
     }
 
-    function createExplosion(x, y, color) {
-      for (let i = 0; i < 14; i++) {
-        particles.push({
-          x: x,
-          y: y,
-          vx: (Math.random() - 0.5) * 7,
-          vy: (Math.random() - 0.5) * 7,
-          size: Math.random() * 4 + 2,
-          color: color,
+    function shatterBrick(b) {
+      const cx = b.x + b.w / 2;
+      const cy = b.y + b.h / 2;
+
+      // Subtle heavy screen thud
+      shake = Math.min(6, shake + 3.5);
+
+      // Expanding impact shockwave
+      shockwaves.push({
+        x: cx,
+        y: cy,
+        radius: 8,
+        maxRadius: 55,
+        life: 1,
+        color: b.color
+      });
+
+      // Heavy rotating debris chunks with gravity
+      const pieces = 10;
+      for (let i = 0; i < pieces; i++) {
+        shards.push({
+          x: b.x + Math.random() * b.w,
+          y: b.y + Math.random() * b.h,
+          vx: (Math.random() - 0.5) * 340,
+          vy: (Math.random() - 0.8) * 260,
+          w: Math.random() * 10 + 5,
+          h: Math.random() * 6 + 4,
+          angle: Math.random() * Math.PI * 2,
+          vAngle: (Math.random() - 0.5) * 14,
+          color: b.color,
           life: 1
         });
       }
@@ -100,33 +123,31 @@
       initBricks();
     });
 
-    function update() {
-      ball.trail.push({ x: ball.x, y: ball.y });
-      if (ball.trail.length > 12) ball.trail.shift();
-
-      ball.x += ball.dx;
-      ball.y += ball.dy;
+    function update(dt) {
+      ball.x += ball.vx * dt;
+      ball.y += ball.vy * dt;
 
       // Wall bounce
       if (ball.x + ball.radius > width) {
         ball.x = width - ball.radius;
-        ball.dx *= -1;
+        ball.vx *= -1;
       } else if (ball.x - ball.radius < 0) {
         ball.x = ball.radius;
-        ball.dx *= -1;
+        ball.vx *= -1;
       }
       if (ball.y - ball.radius < 0) {
         ball.y = ball.radius;
-        ball.dy *= -1;
+        ball.vy *= -1;
       }
 
-      // Smooth AI paddle tracking
+      // Smooth frame-independent paddle tracking
       const desiredX = (ball.x + paddle.targetOffset) - paddle.width / 2;
-      paddle.x += (desiredX - paddle.x) * 0.14;
+      paddle.x += (desiredX - paddle.x) * Math.min(1, 9 * dt);
       paddle.x = Math.max(15, Math.min(width - paddle.width - 15, paddle.x));
 
       // Paddle bounce
       if (
+        ball.vy > 0 &&
         ball.y + ball.radius >= paddle.y &&
         ball.y - ball.radius <= paddle.y + paddle.height &&
         ball.x >= paddle.x - 5 &&
@@ -136,15 +157,15 @@
         paddle.targetOffset = (Math.random() - 0.5) * (paddle.width * 0.65);
         const hitPoint = (ball.x - (paddle.x + paddle.width / 2)) / (paddle.width / 2);
         const angle = hitPoint * (Math.PI / 3.2);
-        ball.dx = ball.speed * Math.sin(angle);
-        ball.dy = -Math.abs(ball.speed * Math.cos(angle));
+        ball.vx = ball.speed * Math.sin(angle);
+        ball.vy = -Math.abs(ball.speed * Math.cos(angle));
       }
 
       // Failsafe reset
       if (ball.y - ball.radius > height) {
         ball.x = width / 2;
         ball.y = height / 2;
-        ball.dy = -ball.speed;
+        ball.vy = -ball.speed;
       }
 
       // Brick collisions
@@ -160,95 +181,112 @@
               ball.y + ball.radius > b.y &&
               ball.y - ball.radius < b.y + b.h
             ) {
-              ball.dy *= -1;
+              ball.vy *= -1;
               b.active = false;
-              createExplosion(b.x + b.w / 2, b.y + b.h / 2, b.color);
+              shatterBrick(b);
             }
           }
         }
       }
 
-      if (activeCount === 0) {
-        initBricks();
+      if (activeCount === 0) initBricks();
+
+      // Update heavy shards with gravity
+      for (let i = shards.length - 1; i >= 0; i--) {
+        const s = shards[i];
+        s.vy += 880 * dt; // Gravity pulling debris down
+        s.x += s.vx * dt;
+        s.y += s.vy * dt;
+        s.angle += s.vAngle * dt;
+        s.life -= 1.35 * dt;
+        if (s.life <= 0 || s.y > height + 30) shards.splice(i, 1);
       }
 
-      // Update particles
-      for (let i = particles.length - 1; i >= 0; i--) {
-        const p = particles[i];
-        p.x += p.vx;
-        p.y += p.vy;
-        p.life -= 0.03;
-        if (p.life <= 0) particles.splice(i, 1);
+      // Update shockwave rings
+      for (let i = shockwaves.length - 1; i >= 0; i--) {
+        const sw = shockwaves[i];
+        sw.radius += (sw.maxRadius - sw.radius) * Math.min(1, 12 * dt);
+        sw.life -= 3.2 * dt;
+        if (sw.life <= 0) shockwaves.splice(i, 1);
+      }
+
+      // Decay screen shake
+      if (shake > 0) {
+        shake = Math.max(0, shake - 28 * dt);
       }
     }
 
     function draw() {
-      ctx.clearRect(0, 0, width, height);
+      ctx.fillStyle = '#080808';
+      ctx.fillRect(0, 0, width, height);
 
-      // Draw bricks with subtle border highlight
+      ctx.save();
+      if (shake > 0.1) {
+        const sx = (Math.random() - 0.5) * shake;
+        const sy = (Math.random() - 0.5) * shake;
+        ctx.translate(sx, sy);
+      }
+
+      // Draw rounded bricks
       for (let r = 0; r < brickConfig.rows; r++) {
         for (let c = 0; c < brickConfig.cols; c++) {
           const b = bricks[r][c];
           if (b.active) {
             ctx.fillStyle = b.color;
             ctx.beginPath();
-            ctx.roundRect(b.x, b.y, b.w, b.h, 5);
+            ctx.roundRect(b.x, b.y, b.w, b.h, brickConfig.radius);
             ctx.fill();
-
-            ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
-            ctx.lineWidth = 1;
-            ctx.stroke();
           }
         }
       }
 
-      // Draw explosion particles
-      for (const p of particles) {
-        ctx.globalAlpha = p.life;
-        ctx.fillStyle = p.color;
+      // Draw expanding shockwave rings
+      for (const sw of shockwaves) {
+        ctx.globalAlpha = Math.max(0, sw.life * 0.45);
+        ctx.strokeStyle = sw.color;
+        ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.arc(sw.x, sw.y, sw.radius, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Draw heavy rotating debris shards
+      for (const s of shards) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, s.life);
+        ctx.translate(s.x, s.y);
+        ctx.rotate(s.angle);
+        ctx.fillStyle = s.color;
+        ctx.fillRect(-s.w / 2, -s.h / 2, s.w, s.h);
+        ctx.restore();
       }
       ctx.globalAlpha = 1;
 
-      // Draw silver/white ball trail
-      for (let i = 0; i < ball.trail.length; i++) {
-        const t = ball.trail[i];
-        const ratio = i / ball.trail.length;
-        ctx.fillStyle = `rgba(220, 220, 220, ${ratio * 0.3})`;
-        ctx.beginPath();
-        ctx.arc(t.x, t.y, ball.radius * ratio, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // Draw ball
+      // Crisp ball (no trail, no glow)
       ctx.fillStyle = ball.color;
-      ctx.shadowColor = 'rgba(255, 255, 255, 0.6)';
-      ctx.shadowBlur = 12;
       ctx.beginPath();
       ctx.arc(ball.x, ball.y, ball.radius, 0, Math.PI * 2);
       ctx.fill();
-      ctx.shadowBlur = 0;
 
-      // Draw paddle
+      // Rounded pill-shaped paddle
       ctx.fillStyle = paddle.color;
-      ctx.shadowColor = 'rgba(255, 255, 255, 0.35)';
-      ctx.shadowBlur = 12;
       ctx.beginPath();
-      ctx.roundRect(paddle.x, paddle.y, paddle.width, paddle.height, 8);
+      ctx.roundRect(paddle.x, paddle.y, paddle.width, paddle.height, paddle.height / 2);
       ctx.fill();
-      ctx.shadowBlur = 0;
+
+      ctx.restore();
     }
 
-    function loop() {
-      update();
+    function loop(now) {
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+      update(dt);
       draw();
       requestAnimationFrame(loop);
     }
 
     initBricks();
-    loop();
+    requestAnimationFrame(loop);
   </script>
 </body>
 </html>
